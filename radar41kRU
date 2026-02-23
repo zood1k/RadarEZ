@@ -1,0 +1,725 @@
+Players = game:GetService("Players")
+RunService = game:GetService("RunService")
+UserInputService = game:GetService("UserInputService")
+LocalPlayer = Players.LocalPlayer
+Camera = workspace.CurrentCamera
+
+Config = {
+	RadarSize = 250,
+	RadarRange = 150,
+	BlipSize = 10,
+	ShowNames = true,
+	ShowDistance = false,
+	Transparency = 0.3,
+	WallESP = false,
+	TeamColors = false,
+	RadarVisible = true,
+	RotateWithCamera = true,
+	GridLines = true,
+	ScanEffect = true,
+	ShowCoords = true,
+	NorthIndicator = true,
+}
+
+BlipCache = {}
+ESPCache = {}
+ScanAngle = 0
+SettingsOpen = false
+
+C = {
+	Cyan    = Color3.fromRGB(0, 200, 255),
+	Green   = Color3.fromRGB(60, 255, 120),
+	Red     = Color3.fromRGB(255, 60, 60),
+	Blue    = Color3.fromRGB(80, 140, 255),
+	Dark    = Color3.fromRGB(5, 12, 20),
+	Panel   = Color3.fromRGB(8, 16, 28),
+	White   = Color3.new(1, 1, 1),
+	Black   = Color3.new(0, 0, 0),
+}
+
+BlipClass = {}
+BlipClass.__index = BlipClass
+
+function BlipClass.new(player)
+	local obj = setmetatable({}, BlipClass)
+	obj.Player = player
+
+	obj.Dot = Instance.new("Frame")
+	obj.Dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	obj.Dot.Size = UDim2.new(0, Config.BlipSize, 0, Config.BlipSize)
+	obj.Dot.BorderSizePixel = 0
+	obj.Dot.ZIndex = 5
+	obj.Dot.Parent = RadarFrame
+	Instance.new("UICorner", obj.Dot).CornerRadius = UDim.new(1, 0)
+	local ds = Instance.new("UIStroke", obj.Dot)
+	ds.Color = Color3.new(1, 1, 1)
+	ds.Transparency = 0.5
+	ds.Thickness = 1
+
+	obj.NameLabel = Instance.new("TextLabel")
+	obj.NameLabel.AnchorPoint = Vector2.new(0.5, 1)
+	obj.NameLabel.Size = UDim2.new(0, 70, 0, 14)
+	obj.NameLabel.BackgroundTransparency = 1
+	obj.NameLabel.TextScaled = true
+	obj.NameLabel.TextColor3 = C.White
+	obj.NameLabel.TextStrokeTransparency = 0.3
+	obj.NameLabel.Font = Enum.Font.GothamBold
+	obj.NameLabel.Text = player.Name
+	obj.NameLabel.ZIndex = 6
+	obj.NameLabel.Parent = RadarFrame
+
+	obj.DistLabel = Instance.new("TextLabel")
+	obj.DistLabel.AnchorPoint = Vector2.new(0.5, 0)
+	obj.DistLabel.Size = UDim2.new(0, 50, 0, 12)
+	obj.DistLabel.BackgroundTransparency = 1
+	obj.DistLabel.TextScaled = true
+	obj.DistLabel.TextColor3 = Color3.fromRGB(180, 220, 255)
+	obj.DistLabel.Font = Enum.Font.Gotham
+	obj.DistLabel.ZIndex = 6
+	obj.DistLabel.Visible = false
+	obj.DistLabel.Parent = RadarFrame
+
+	return obj
+end
+
+function BlipClass:Update(rx, rz, dist, color)
+	local half = Config.RadarSize / 2
+	local scale = half / Config.RadarRange
+	local margin = Config.BlipSize
+	local px = math.clamp(rx * scale, -half + margin, half - margin)
+	local pz = math.clamp(rz * scale, -half + margin, half - margin)
+
+	self.Dot.Size = UDim2.new(0, Config.BlipSize, 0, Config.BlipSize)
+	self.Dot.Position = UDim2.new(0.5, px, 0.5, pz)
+	self.Dot.BackgroundColor3 = color
+	self.Dot.Visible = true
+
+	self.NameLabel.Visible = Config.ShowNames
+	self.NameLabel.Position = UDim2.new(0.5, px, 0.5, pz - Config.BlipSize / 2 - 2)
+
+	self.DistLabel.Visible = Config.ShowDistance
+	self.DistLabel.Text = math.floor(dist) .. "m"
+	self.DistLabel.Position = UDim2.new(0.5, px, 0.5, pz + Config.BlipSize / 2 + 1)
+end
+
+function BlipClass:Destroy()
+	self.Dot:Destroy()
+	self.NameLabel:Destroy()
+	self.DistLabel:Destroy()
+end
+
+ESPClass = {}
+ESPClass.__index = ESPClass
+
+function ESPClass.new(player, character)
+	local obj = setmetatable({}, ESPClass)
+	obj.Player = player
+	obj.Character = character
+	obj.Highlight = Instance.new("Highlight")
+	obj.Highlight.FillColor = Color3.fromRGB(255, 50, 50)
+	obj.Highlight.OutlineColor = Color3.fromRGB(255, 200, 200)
+	obj.Highlight.FillTransparency = 0.5
+	obj.Highlight.OutlineTransparency = 0
+	obj.Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	obj.Highlight.Adornee = character
+	obj.Highlight.Parent = character
+	return obj
+end
+
+function ESPClass:Destroy()
+	if self.Highlight and self.Highlight.Parent then
+		self.Highlight:Destroy()
+	end
+end
+
+function Make(class, props, parent)
+	local el = Instance.new(class)
+	for k, v in pairs(props) do
+		el[k] = v
+	end
+	el.Parent = parent
+	return el
+end
+
+Gui = Instance.new("ScreenGui")
+Gui.Name = "RadarSystem"
+Gui.ResetOnSpawn = false
+Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+Holder = Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.87, 0, 0.2, 0),
+	Size = UDim2.new(0, Config.RadarSize + 6, 0, Config.RadarSize + 34),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+}, Gui)
+
+BorderRing = Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0, (Config.RadarSize + 6) / 2),
+	Size = UDim2.new(0, Config.RadarSize + 6, 0, Config.RadarSize + 6),
+	BackgroundColor3 = C.Cyan,
+	BackgroundTransparency = 0.5,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+}, Holder)
+Instance.new("UICorner", BorderRing).CornerRadius = UDim.new(1, 0)
+
+RadarFrame = Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0, (Config.RadarSize + 6) / 2),
+	Size = UDim2.new(0, Config.RadarSize, 0, Config.RadarSize),
+	BackgroundColor3 = C.Dark,
+	BackgroundTransparency = Config.Transparency,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	ZIndex = 2,
+}, Holder)
+Instance.new("UICorner", RadarFrame).CornerRadius = UDim.new(1, 0)
+
+GridContainer = Make("Frame", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, RadarFrame)
+
+Make("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 0, 0.5, 0),
+	Size = UDim2.new(1, 0, 0, 1),
+	BackgroundColor3 = C.Cyan,
+	BackgroundTransparency = 0.65,
+	BorderSizePixel = 0,
+	ZIndex = 3,
+}, GridContainer)
+
+Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 0),
+	Size = UDim2.new(0, 1, 1, 0),
+	BackgroundColor3 = C.Cyan,
+	BackgroundTransparency = 0.65,
+	BorderSizePixel = 0,
+	ZIndex = 3,
+}, GridContainer)
+
+for _, fr in ipairs({0.33, 0.66, 1.0}) do
+	RingFrame = Make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(fr, 0, fr, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, GridContainer)
+	Instance.new("UICorner", RingFrame).CornerRadius = UDim.new(1, 0)
+	RingStroke = Instance.new("UIStroke", RingFrame)
+	RingStroke.Color = C.Cyan
+	RingStroke.Thickness = 1
+	RingStroke.Transparency = 0.7
+end
+
+ScanLine = Make("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0.5, 0, 0, 2),
+	BackgroundColor3 = C.Green,
+	BackgroundTransparency = 0.1,
+	BorderSizePixel = 0,
+	ZIndex = 4,
+}, RadarFrame)
+ScanGrad = Instance.new("UIGradient")
+ScanGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.1),
+	NumberSequenceKeypoint.new(1, 1),
+})
+ScanGrad.Parent = ScanLine
+
+NorthLabel = Make("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 5),
+	Size = UDim2.new(0, 18, 0, 15),
+	BackgroundTransparency = 1,
+	Text = "N",
+	TextColor3 = C.Cyan,
+	TextScaled = true,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 9,
+}, RadarFrame)
+
+CenterDot = Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0, 10, 0, 10),
+	BackgroundColor3 = C.Green,
+	BorderSizePixel = 0,
+	ZIndex = 10,
+}, RadarFrame)
+Instance.new("UICorner", CenterDot).CornerRadius = UDim.new(1, 0)
+CenterStroke = Instance.new("UIStroke", CenterDot)
+CenterStroke.Color = C.White
+CenterStroke.Thickness = 1.5
+CenterStroke.Transparency = 0.3
+
+CenterArrow = Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 0.5, -5),
+	Size = UDim2.new(0, 2, 0, 8),
+	BackgroundColor3 = C.Green,
+	BorderSizePixel = 0,
+	ZIndex = 11,
+}, RadarFrame)
+
+CoordsLabel = Make("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 1, 4),
+	Size = UDim2.new(1, 10, 0, 16),
+	BackgroundTransparency = 1,
+	TextScaled = true,
+	TextColor3 = C.Cyan,
+	TextStrokeTransparency = 0.5,
+	TextStrokeColor3 = C.Black,
+	Font = Enum.Font.Gotham,
+	Text = "X: 0 | Y: 0 | Z: 0",
+	ZIndex = 5,
+}, Holder)
+
+_G.DragActive = false
+_G.DragTarget = nil
+_G.DragOrigin = Vector3.new(0, 0, 0)
+_G.DragStartPos = UDim2.new(0, 0, 0, 0)
+
+MakeDraggable = function(moveTarget, dragHandle)
+	dragHandle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			_G.DragActive = true
+			_G.DragTarget = moveTarget
+			_G.DragOrigin = inp.Position
+			_G.DragStartPos = moveTarget.Position
+		end
+	end)
+	dragHandle.InputEnded:Connect(function(inp)
+		if (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) and _G.DragTarget == moveTarget then
+			_G.DragActive = false
+			_G.DragTarget = nil
+		end
+	end)
+end
+
+UserInputService.InputChanged:Connect(function(inp)
+	if _G.DragActive and _G.DragTarget and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		DragDelta = inp.Position - _G.DragOrigin
+		_G.DragTarget.Position = UDim2.new(
+			_G.DragStartPos.X.Scale,
+			_G.DragStartPos.X.Offset + DragDelta.X,
+			_G.DragStartPos.Y.Scale,
+			_G.DragStartPos.Y.Offset + DragDelta.Y
+		)
+	end
+end)
+
+SettingsButton = Make("TextButton", {
+	AnchorPoint = Vector2.new(0, 0),
+	Position = UDim2.new(0, 10, 0, 10),
+	Size = UDim2.new(0, 28, 0, 28),
+	BackgroundColor3 = C.Panel,
+	BorderSizePixel = 0,
+	Text = "⚙",
+	TextColor3 = C.Cyan,
+	TextScaled = true,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 50,
+}, Gui)
+Instance.new("UICorner", SettingsButton).CornerRadius = UDim.new(0, 6)
+SBStroke = Instance.new("UIStroke", SettingsButton)
+SBStroke.Color = C.Cyan
+SBStroke.Thickness = 1
+SBStroke.Transparency = 0.4
+
+SettingsPanel = Make("Frame", {
+	AnchorPoint = Vector2.new(0, 0),
+	Position = UDim2.new(0, 48, 0, 10),
+	Size = UDim2.new(0, 220, 0, 400),
+	BackgroundColor3 = C.Panel,
+	BackgroundTransparency = 0.08,
+	BorderSizePixel = 0,
+	Visible = false,
+	ZIndex = 40,
+}, Gui)
+Instance.new("UICorner", SettingsPanel).CornerRadius = UDim.new(0, 8)
+SPStroke = Instance.new("UIStroke", SettingsPanel)
+SPStroke.Color = C.Cyan
+SPStroke.Thickness = 1
+SPStroke.Transparency = 0.45
+
+SettingsTitleBar = Make("Frame", {
+	Size = UDim2.new(1, 0, 0, 32),
+	BackgroundColor3 = Color3.fromRGB(0, 30, 55),
+	BackgroundTransparency = 0.1,
+	BorderSizePixel = 0,
+	ZIndex = 41,
+}, SettingsPanel)
+Instance.new("UICorner", SettingsTitleBar).CornerRadius = UDim.new(0, 8)
+
+Make("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0.85, 0, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "⚙  RADAR SETTINGS",
+	TextColor3 = C.Cyan,
+	TextScaled = true,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 42,
+}, SettingsTitleBar)
+
+Make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 32),
+	Size = UDim2.new(0.92, 0, 0, 1),
+	BackgroundColor3 = C.Cyan,
+	BackgroundTransparency = 0.6,
+	BorderSizePixel = 0,
+	ZIndex = 41,
+}, SettingsPanel)
+
+SettingsContent = Make("ScrollingFrame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 36),
+	Size = UDim2.new(1, 0, 1, -40),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = C.Cyan,
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	ZIndex = 41,
+}, SettingsPanel)
+
+SettingsList = Make("UIListLayout", {
+	Padding = UDim.new(0, 3),
+	FillDirection = Enum.FillDirection.Vertical,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center,
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, SettingsContent)
+
+SettingsList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	SettingsContent.CanvasSize = UDim2.new(0, 0, 0, SettingsList.AbsoluteContentSize.Y + 8)
+end)
+
+MakeDraggable(SettingsPanel, SettingsTitleBar)
+MakeDraggable(Holder, RadarFrame)
+MakeDraggable(SettingsButton, SettingsButton)
+
+SettingsButton.MouseButton1Click:Connect(function()
+	if not _G.DragActive then
+		SettingsOpen = not SettingsOpen
+		SettingsPanel.Visible = SettingsOpen
+		SettingsButton.BackgroundColor3 = SettingsOpen and Color3.fromRGB(0, 70, 130) or C.Panel
+	end
+end)
+
+ToggleRefs = {}
+NumberRefs = {}
+
+function MakeToggleRow(label, configKey, order)
+	local row = Make("Frame", {
+		Size = UDim2.new(1, -14, 0, 30),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 22,
+		LayoutOrder = order,
+	}, SettingsContent)
+
+	Make("TextLabel", {
+		Position = UDim2.new(0, 6, 0, 0),
+		Size = UDim2.new(0.6, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Text = label,
+		TextColor3 = C.White,
+		TextScaled = true,
+		Font = Enum.Font.Gotham,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 23,
+	}, row)
+
+	local btn = Make("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -4, 0.5, 0),
+		Size = UDim2.new(0, 56, 0, 22),
+		BackgroundColor3 = Config[configKey] and Color3.fromRGB(0, 160, 75) or Color3.fromRGB(155, 40, 40),
+		Text = Config[configKey] and "ON" or "OFF",
+		TextColor3 = C.White,
+		TextScaled = true,
+		Font = Enum.Font.GothamBold,
+		BorderSizePixel = 0,
+		ZIndex = 23,
+	}, row)
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+
+	btn.MouseButton1Click:Connect(function()
+		Config[configKey] = not Config[configKey]
+		btn.BackgroundColor3 = Config[configKey] and Color3.fromRGB(0, 160, 75) or Color3.fromRGB(155, 40, 40)
+		btn.Text = Config[configKey] and "ON" or "OFF"
+		ApplyConfig(configKey)
+	end)
+
+	ToggleRefs[configKey] = btn
+end
+
+function MakeSeparator(order)
+	Make("Frame", {
+		Size = UDim2.new(0.88, 0, 0, 1),
+		BackgroundColor3 = C.Cyan,
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		ZIndex = 22,
+		LayoutOrder = order,
+	}, SettingsContent)
+end
+
+function MakeNumberRow(label, configKey, minVal, maxVal, step, fmt, order)
+	local row = Make("Frame", {
+		Size = UDim2.new(1, -14, 0, 30),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 22,
+		LayoutOrder = order,
+	}, SettingsContent)
+
+	Make("TextLabel", {
+		Position = UDim2.new(0, 6, 0, 0),
+		Size = UDim2.new(0.45, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Text = label,
+		TextColor3 = C.White,
+		TextScaled = true,
+		Font = Enum.Font.Gotham,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 23,
+	}, row)
+
+	local valLabel = Make("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.72, 0, 0.5, 0),
+		Size = UDim2.new(0.2, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Text = string.format(fmt or "%g", Config[configKey]),
+		TextColor3 = C.Cyan,
+		TextScaled = true,
+		Font = Enum.Font.GothamBold,
+		ZIndex = 23,
+	}, row)
+
+	local minus = Make("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(0.6, 0, 0.5, 0),
+		Size = UDim2.new(0, 22, 0, 22),
+		BackgroundColor3 = Color3.fromRGB(25, 45, 70),
+		Text = "−",
+		TextColor3 = C.White,
+		TextScaled = true,
+		Font = Enum.Font.GothamBold,
+		BorderSizePixel = 0,
+		ZIndex = 23,
+	}, row)
+	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 4)
+
+	local plus = Make("TextButton", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0.85, 0, 0.5, 0),
+		Size = UDim2.new(0, 22, 0, 22),
+		BackgroundColor3 = Color3.fromRGB(25, 45, 70),
+		Text = "+",
+		TextColor3 = C.White,
+		TextScaled = true,
+		Font = Enum.Font.GothamBold,
+		BorderSizePixel = 0,
+		ZIndex = 23,
+	}, row)
+	Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 4)
+
+	local function applyDelta(delta)
+		local precision = math.floor(1 / step + 0.5)
+		local raw = Config[configKey] + delta * step
+		Config[configKey] = math.clamp(math.floor(raw * precision + 0.5) / precision, minVal, maxVal)
+		valLabel.Text = string.format(fmt or "%g", Config[configKey])
+		ApplyConfig(configKey)
+	end
+
+	minus.MouseButton1Click:Connect(function() applyDelta(-1) end)
+	plus.MouseButton1Click:Connect(function() applyDelta(1) end)
+
+	NumberRefs[configKey] = valLabel
+end
+
+MakeToggleRow("Radar Visible",      "RadarVisible",       1)
+MakeToggleRow("Wall ESP",           "WallESP",            2)
+MakeToggleRow("Rotate w/ Camera",   "RotateWithCamera",   3)
+MakeToggleRow("Show Names",         "ShowNames",          4)
+MakeToggleRow("Show Distance",      "ShowDistance",       5)
+MakeToggleRow("Team Colors",        "TeamColors",         6)
+MakeToggleRow("Grid Lines",         "GridLines",          7)
+MakeToggleRow("Scan Effect",        "ScanEffect",         8)
+MakeToggleRow("Show Coords",        "ShowCoords",         9)
+MakeToggleRow("North Indicator",    "NorthIndicator",    10)
+MakeSeparator(11)
+MakeNumberRow("Radar Size",    "RadarSize",    150, 400, 25,   "%g",    12)
+MakeNumberRow("Radar Range",   "RadarRange",   50,  500, 25,   "%g",    13)
+MakeNumberRow("Blip Size",     "BlipSize",     4,   22,  2,    "%g",    14)
+MakeNumberRow("Transparency",  "Transparency", 0,   0.9, 0.05, "%.2f",  15)
+
+function ApplyConfig(key)
+	if key == "RadarVisible" then
+		Holder.Visible = Config.RadarVisible
+
+	elseif key == "RadarSize" then
+		local s = Config.RadarSize
+		local half = (s + 6) / 2
+		BorderRing.Size = UDim2.new(0, s + 6, 0, s + 6)
+		BorderRing.Position = UDim2.new(0.5, 0, 0, half)
+		RadarFrame.Size = UDim2.new(0, s, 0, s)
+		RadarFrame.Position = UDim2.new(0.5, 0, 0, half)
+		Holder.Size = UDim2.new(0, s + 6, 0, s + 34)
+
+	elseif key == "Transparency" then
+		RadarFrame.BackgroundTransparency = Config.Transparency
+
+	elseif key == "GridLines" then
+		GridContainer.Visible = Config.GridLines
+
+	elseif key == "ScanEffect" then
+		ScanLine.Visible = Config.ScanEffect
+
+	elseif key == "ShowCoords" then
+		CoordsLabel.Visible = Config.ShowCoords
+
+	elseif key == "NorthIndicator" then
+		NorthLabel.Visible = Config.NorthIndicator
+
+	elseif key == "WallESP" then
+		if not Config.WallESP then
+			for _, esp in pairs(ESPCache) do
+				esp:Destroy()
+			end
+			ESPCache = {}
+		end
+	end
+end
+
+SettingsButton.MouseButton1Click:Connect(function()
+	SettingsOpen = not SettingsOpen
+	SettingsPanel.Visible = SettingsOpen
+	SettingsButton.BackgroundColor3 = SettingsOpen and Color3.fromRGB(0, 70, 130) or C.Panel
+end)
+
+function GetBlipColor(player)
+	if player == LocalPlayer then return C.Green end
+	if Config.TeamColors then
+		local lt = LocalPlayer.Team
+		local pt = player.Team
+		if lt and pt and lt == pt then
+			return C.Blue
+		end
+	end
+	return C.Red
+end
+
+function UpdateESP(player, character)
+	if not Config.WallESP or player == LocalPlayer then
+		if ESPCache[player] then
+			ESPCache[player]:Destroy()
+			ESPCache[player] = nil
+		end
+		return
+	end
+	if not ESPCache[player] or ESPCache[player].Character ~= character then
+		if ESPCache[player] then ESPCache[player]:Destroy() end
+		ESPCache[player] = ESPClass.new(player, character)
+	end
+end
+
+function UpdateRadar()
+	RadarLocalChar = LocalPlayer.Character
+	RadarLocalRoot = RadarLocalChar and RadarLocalChar:FindFirstChild("HumanoidRootPart")
+	if not RadarLocalRoot then return end
+
+	if Config.ShowCoords then
+		RadarCoordPos = RadarLocalRoot.Position
+		CoordsLabel.Text = string.format("X:%.0f  Y:%.0f  Z:%.0f", RadarCoordPos.X, RadarCoordPos.Y, RadarCoordPos.Z)
+	end
+
+	RadarFX = 0
+	RadarFZ = -1
+
+	if Config.RotateWithCamera then
+		RadarLV = Camera.CFrame.LookVector
+		RadarFX = RadarLV.X
+		RadarFZ = RadarLV.Z
+	end
+
+	RadarActivePlayers = {}
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		RadarChar = player.Character
+		RadarRoot = RadarChar and RadarChar:FindFirstChild("HumanoidRootPart")
+		if RadarRoot then
+			RadarRel = RadarRoot.Position - RadarLocalRoot.Position
+			RadarDist = RadarRel.Magnitude
+
+			if RadarDist <= Config.RadarRange or player == LocalPlayer then
+				RadarWX = RadarRel.X
+				RadarWZ = RadarRel.Z
+				RadarRX = RadarWX * RadarFZ - RadarWZ * RadarFX
+				RadarRZ = -(RadarWX * RadarFX + RadarWZ * RadarFZ)
+
+				if not BlipCache[player] then
+					BlipCache[player] = BlipClass.new(player)
+				end
+
+				BlipCache[player]:Update(RadarRX, RadarRZ, RadarDist, GetBlipColor(player))
+				RadarActivePlayers[player] = true
+				UpdateESP(player, RadarChar)
+			else
+				if ESPCache[player] then
+					ESPCache[player]:Destroy()
+					ESPCache[player] = nil
+				end
+			end
+		end
+	end
+
+	for player, blip in pairs(BlipCache) do
+		if not RadarActivePlayers[player] then
+			blip:Destroy()
+			BlipCache[player] = nil
+			if ESPCache[player] then
+				ESPCache[player]:Destroy()
+				ESPCache[player] = nil
+			end
+		end
+	end
+end
+
+RunService.RenderStepped:Connect(function(dt)
+	if not Config.RadarVisible then return end
+
+	if Config.ScanEffect then
+		ScanAngle = (ScanAngle + 60 * dt) % 360
+		ScanLine.Rotation = ScanAngle
+	end
+
+	UpdateRadar()
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	if BlipCache[player] then
+		BlipCache[player]:Destroy()
+		BlipCache[player] = nil
+	end
+	if ESPCache[player] then
+		ESPCache[player]:Destroy()
+		ESPCache[player] = nil
+	end
+end)
